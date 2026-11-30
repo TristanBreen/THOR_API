@@ -80,6 +80,8 @@ function loadPrediction(now: Date) {
       level: ratio < 0.75 ? 'lower' : ratio > 1.33 ? 'higher' : 'usual',
       updated: s.updated ? timeLabel(new Date(s.updated)) : null,
       validation: s.validation || null, live: s.live_accuracy || {},
+      days: s.days ? [0, 1, 2].map((k) => ({ p: s.days[`d${k}`], date: s.days_dates?.[k] ?? null })) : null,   // today / by tomorrow / by the day after
+      rhythm: s.rhythm || null, validation_days: s.validation_days || null, live_days: s.live_accuracy_days || {},
     }
   } catch { return null }   // shown as "Prediction not available right now"
 }

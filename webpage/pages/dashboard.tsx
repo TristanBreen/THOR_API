@@ -94,31 +94,57 @@ const Stat = ({ label, value, note }: any) => (
   </div>
 )
 
+// Plain-language outlook for planning 1–3 days ahead (thresholds match how the numbers held up in testing).
+function outlook(days: any[]) {
+  const [d0, d1, d2] = days.map((d) => d.p)
+  if (d0 >= 50) return { text: 'Likely today', color: C.rose, bg: '#F8E5E9' }
+  if (d1 >= 60) return { text: 'Likely by tomorrow', color: C.rose, bg: '#F8E5E9' }
+  if (d2 >= 60) return { text: 'Likely in the next 3 days', color: C.rose, bg: '#F8E5E9' }
+  if (d2 >= 30) return { text: 'Possible in the next 3 days', color: C.amber, bg: '#FBF1DF' }
+  return { text: 'Unlikely in the next 3 days', color: C.sage, bg: '#E8F1EA' }
+}
+const pctLabel = (v: number) => v < 5 ? '<5%' : `${Math.round(v)}%`
+const weekday = (d: string | null) => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' }) : 'day 3'
+
 function Risk({ p, after }: { p: any; after?: any }) {
   if (!p) return <Card title="Chance of a seizure"><Muted>Prediction not available right now.</Muted></Card>
-  const lvl = { lower: ['Lower than usual', C.sage, '#E8F1EA'], usual: ['About usual', C.amber, '#FBF1DF'], higher: ['Higher than usual', C.rose, '#F8E5E9'] }[p.level as 'lower' | 'usual' | 'higher']
-  return (
-    <Card title="Chance of a seizure" right={p.source === 'v2' && <span className="rounded-full px-2.5 py-1 text-[12px] font-semibold" style={{ color: lvl[1], background: lvl[2] }}>{lvl[0]}</span>}>
-      {after && (
-        <div className="mb-3 rounded-xl px-3 py-2 text-[13px] leading-snug" style={{ background: '#FBF1DF', color: '#7A5212' }}>
-          After a seizure, another has followed within 3 days {after.pct72}% of the time.
+  if (!p.days) {   // older model output: rolling 24/48/72 hours
+    return (
+      <Card title="Chance of a seizure">
+        {after && <div className="mb-3 rounded-xl px-3 py-2 text-[13px] leading-snug" style={{ background: '#FBF1DF', color: '#7A5212' }}>After a seizure, another has followed within 3 days {after.pct72}% of the time.</div>}
+        <div className="grid grid-cols-3 gap-2 text-center">
+          {[['24', 'next 24 hours'], ['48', 'next 2 days'], ['72', 'next 3 days']].map(([k, label]) => (
+            <div key={k} className="rounded-xl py-3" style={{ background: C.bg }}><div className="text-2xl font-bold" style={{ color: C.ink }}>{Math.round(p[`p${k}`])}%</div><div className="text-[12px]" style={{ color: C.muted }}>{label}</div></div>))}
         </div>
-      )}
+      </Card>)
+  }
+  const o = outlook(p.days), r = p.rhythm
+  const boxes = [['Today', p.days[0]], ['By tomorrow', p.days[1]], [`By ${weekday(p.days[2].date)}`, p.days[2]]] as const
+  let rhythmText = ''
+  if (r?.usual_gap_days != null && r?.days_since != null) {
+    const day = Math.floor(r.days_since) + 1, [lo, hi] = r.gap_range_days
+    rhythmText = `Lately a seizure has come about every ${Math.round(r.usual_gap_days)} days (between ${Math.round(lo)} and ${Math.round(hi)}). Today is day ${day}`
+    rhythmText += r.days_since > hi ? ', longer than any of her last ' + r.n_gaps + ' gaps.' : r.days_since >= lo ? ', inside her usual range.' : '.'
+  }
+  const ld = p.live_days?.d0
+  return (
+    <Card title="Chance of a seizure" right={<span className="rounded-full px-2.5 py-1 text-[12px] font-semibold" style={{ color: o.color, background: o.bg }}>{o.text}</span>}>
       <div className="grid grid-cols-3 gap-2 text-center">
-        {[['24h', 'next 24 hours'], ['48h', 'next 2 days'], ['72h', 'next 3 days']].map(([k, label]) => (
-          <div key={k} className="rounded-xl py-3" style={{ background: C.bg }}>
-            <div className="text-2xl font-bold" style={{ color: C.ink }}>{Math.round(p[`p${k.slice(0, 2)}`])}%</div>
+        {boxes.map(([label, d]) => (
+          <div key={label} className="rounded-xl py-3" style={{ background: C.bg }}>
+            <div className="text-2xl font-bold" style={{ color: C.ink }}>{pctLabel(d.p)}</div>
             <div className="text-[12px]" style={{ color: C.muted }}>{label}</div>
           </div>
         ))}
       </div>
-      {p.typical24 != null && <Muted className="mt-3">Her typical lately: about {Math.round(p.typical24)}% on any given day.{p.updated ? ` Updated ${p.updated}.` : ''}</Muted>}
+      {rhythmText && <p className="mt-3 text-[14px] leading-snug" style={{ color: C.ink }}>{rhythmText}</p>}
+      {p.updated && <Muted className="mt-1">Updated {p.updated}. “By tomorrow” includes today.</Muted>}
       <details className="mt-2 group">
         <summary className="flex cursor-pointer list-none items-center gap-1 text-[13px] font-medium" style={{ color: C.sage }}>How reliable is this? <ChevronDown className="h-4 w-4 transition group-open:rotate-180" /></summary>
         <div className="mt-2 space-y-2">
-          <Muted>It compares the time since her last seizure with her last few gaps between seizures (lately about every 10 days), plus the time of day. So the chance rises as she gets closer to, or past, her usual gap. It can’t see warning signs she feels, and it can’t predict a specific seizure.</Muted>
-          {p.validation && <Muted>{p.validation}</Muted>}
-          {p.live?.['24h'] && <Muted>Since it started running live: said {p.live['24h'].said_avg}% on average for the next 24 hours; a seizure followed {p.live['24h'].happened}% of the time ({p.live['24h'].n} predictions).</Muted>}
+          <Muted>It compares the time since her last seizure with her last 8 gaps between seizures, and knows her seizures come late morning to early evening. So the chance rises as she nears or passes her usual gap, and “today” drops in the evening. It can’t see warning signs she feels, and it can’t name the exact day.</Muted>
+          {p.validation_days && <Muted>{p.validation_days}</Muted>}
+          {ld && <Muted>Since these started running live: said {ld.said_avg}% on average for “today”; a seizure came {ld.happened}% of the time ({ld.n} forecasts).</Muted>}
         </div>
       </details>
     </Card>
