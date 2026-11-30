@@ -184,7 +184,7 @@ function Pain({ pain, today, calendar }: { pain: any; today: string; calendar: R
             <YAxis domain={[0, 10]} ticks={[0, 5, 10]} width={28} tick={{ fontSize: 11, fill: C.muted }} tickLine={false} axisLine={false} />
             <Tooltip formatter={(v: any) => [v, 'avg pain']} />
             <Line dataKey="avg" stroke={C.rose} strokeWidth={2} connectNulls
-              dot={(props: any) => props.payload.seizure ? <circle key={props.index} cx={props.cx} cy={props.cy} r={4} fill={C.ink} /> : <g key={props.index} />} />
+              dot={(props: any) => props.payload.seizure && props.payload.avg != null ? <circle key={props.index} cx={props.cx} cy={props.cy} r={4} fill={C.ink} /> : <g key={props.index} />} />
           </LineChart>
         </ResponsiveContainer>
       </div>
