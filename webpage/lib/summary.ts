@@ -182,8 +182,12 @@ export function buildSummary() {
     text: `${distCmp.seizure.toFixed(1)} mi on seizure days vs ${distCmp.other.toFixed(1)} mi otherwise, but no difference the day before, so it's likely an effect of the seizure (resting), not a warning sign.` })
   const days60: string[] = []; for (let i = 59; i >= 0; i--) days60.push(ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)))
   const lab = (k: string) => fmt(new Date(k + 'T12:00:00'), { month: 'short', day: 'numeric' })
+  const round = (m: Map<string, number>, k: number) => Object.fromEntries([...m.entries()].map(([d, v]) => [d, Math.round(v * k) / k]))
+  const watchDays = [...watch.sleep.keys(), ...watch.rest.keys(), ...watch.dist.keys()].sort()
   const watchOut = {
     has_data: watch.sleep.size + watch.rest.size > 0,
+    all: { sleep: round(watch.sleep, 10), rest: round(watch.rest, 1), dist: round(watch.dist, 100) },   // every day, for looking back by month
+    first_day: watchDays[0] || null,
     sleep: { daily: days60.map((d) => ({ day: d, label: lab(d), hours: watch.sleep.has(d) ? Math.round(watch.sleep.get(d)! * 10) / 10 : null, before_seizure: seizureDays.has(d) })),
              avg30: (() => { const v = days60.slice(-30).map((d) => watch.sleep.get(d)).filter((x): x is number => x != null); return v.length ? hm(mean(v)) : null })(),
              compare: sleepCmp ? { ...sleepCmp, seizure_label: hm(sleepCmp.seizure), other_label: hm(sleepCmp.other) } : null },
@@ -222,7 +226,8 @@ export function buildSummary() {
     duration_monthly: monthly.map((m) => { const v = withDur.filter((s) => monthKey(s.t) === m.month).map((s) => s.duration!); return { month: m.month, label: m.label, median: v.length ? Math.round(median(v)) : null, max: v.length ? Math.max(...v) : null, n: v.length, count: m.count } }),
     calendar: (() => { const c: Record<string, number> = {}; S.forEach((s) => { const k = ymd(s.t); c[k] = (c[k] || 0) + 1 }); return c })(),
     today: ymd(now), first_day: n ? ymd(S[0].t) : null,
-    pain: { latest: lastPain ? { value: lastPain.v, day: dayLabel(lastPain.t), time: timeLabel(lastPain.t) } : null, avg30: last30vals.length ? Math.round(mean(last30vals) * 10) / 10 : null, daily30 },
+    pain: { latest: lastPain ? { value: lastPain.v, day: dayLabel(lastPain.t), time: timeLabel(lastPain.t) } : null, avg30: last30vals.length ? Math.round(mean(last30vals) * 10) / 10 : null, daily30,
+            all: Object.fromEntries([...painByDay.keys()].map((k) => [k, Math.round(dayAvg(k) * 10) / 10])), first_day: P.length ? ymd(P[0].t) : null },   // every day, for looking back by month
     details: {
       hours,
       durations: dbins.map(([label, a, b]) => ({ label, count: durs.filter((d) => d >= a && d < b).length })),

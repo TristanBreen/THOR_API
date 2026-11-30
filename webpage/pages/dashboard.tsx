@@ -16,6 +16,41 @@ function Card({ title, children, right, className = '' }: { title?: string; chil
 }
 const Muted = ({ children, className = '' }: any) => <p className={`text-[13px] leading-snug ${className}`} style={{ color: C.muted }}>{children}</p>
 
+// ---------- Looking back: "Last N days" by default, then one calendar month at a time ----------
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const shortLabel = (k: string) => new Date(k + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+function useHistory(today: string, firstDay: string | null, recentDays: number) {
+  const [offset, setOffset] = useState(0)                     // 0 = last N days; 1 = this month; 2 = last month; …
+  const t = new Date(today + 'T12:00:00')
+  const firstMonth = firstDay ? new Date(new Date(firstDay + 'T12:00:00').getFullYear(), new Date(firstDay + 'T12:00:00').getMonth(), 1) : t
+  let days: string[] = [], label = `Last ${recentDays} days`, month: Date | null = null
+  if (offset === 0) {
+    for (let i = recentDays - 1; i >= 0; i--) days.push(isoDay(new Date(t.getFullYear(), t.getMonth(), t.getDate() - i)))
+  } else {
+    month = new Date(t.getFullYear(), t.getMonth() - (offset - 1), 1)
+    const n = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
+    for (let d = 1; d <= n; d++) { const k = isoDay(new Date(month.getFullYear(), month.getMonth(), d)); if (k <= today) days.push(k) }
+    label = month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  }
+  const canBack = offset === 0 ? !!firstDay : month! > firstMonth
+  return { offset, setOffset, days, label, month, canBack, recent: offset === 0 }
+}
+function HistoryNav({ h }: { h: ReturnType<typeof useHistory> }) {
+  const btn = 'flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-30'
+  return (
+    <div className="mb-2 flex items-center justify-between gap-2">
+      <button onClick={() => h.setOffset(0)} className="text-left text-[14px] font-semibold" style={{ color: C.ink }} aria-label="Back to the most recent days">
+        {h.label}{!h.recent && <span className="ml-2 text-[12px] font-medium" style={{ color: C.sage }}>back to now</span>}
+      </button>
+      <div className="flex shrink-0 items-center gap-1">
+        <button className={btn} style={{ background: C.bg }} disabled={!h.canBack} onClick={() => h.setOffset(h.offset + 1)} aria-label="Earlier"><ChevronLeft className="h-5 w-5" style={{ color: C.ink }} /></button>
+        <button className={btn} style={{ background: C.bg }} disabled={h.recent} onClick={() => h.setOffset(h.offset - 1)} aria-label="Later"><ChevronRight className="h-5 w-5" style={{ color: C.ink }} /></button>
+      </div>
+    </div>
+  )
+}
+const avgOf = (v: (number | null | undefined)[]) => { const x = v.filter((a): a is number => a != null); return x.length ? x.reduce((a, b) => a + b, 0) / x.length : null }
+
 function sinceText(days: number | null) {
   if (days == null) return { big: '—', unit: '' }
   if (days < 1) { const h = Math.max(1, Math.round(days * 24)); return { big: String(h), unit: h === 1 ? 'hour' : 'hours' } }
@@ -81,7 +116,7 @@ function Risk({ p, after }: { p: any; after?: any }) {
       <details className="mt-2 group">
         <summary className="flex cursor-pointer list-none items-center gap-1 text-[13px] font-medium" style={{ color: C.sage }}>How reliable is this? <ChevronDown className="h-4 w-4 transition group-open:rotate-180" /></summary>
         <div className="mt-2 space-y-2">
-          <Muted>It looks at how recently and how often seizures have happened (they tend to cluster) and the time of day. It can tell busier stretches from quieter ones; it can’t predict a specific seizure.</Muted>
+          <Muted>It compares the time since her last seizure with her last few gaps between seizures (lately about every 10 days), plus the time of day. So the chance rises as she gets closer to, or past, her usual gap. It can’t see warning signs she feels, and it can’t predict a specific seizure.</Muted>
           {p.validation && <Muted>{p.validation}</Muted>}
           {p.live?.['24h'] && <Muted>Since it started running live: said {p.live['24h'].said_avg}% on average for the next 24 hours; a seizure followed {p.live['24h'].happened}% of the time ({p.live['24h'].n} predictions).</Muted>}
         </div>
@@ -123,17 +158,27 @@ function Trend({ s }: { s: Summary }) {
   )
 }
 
-function Pain({ pain }: { pain: any }) {
+function Pain({ pain, today, calendar }: { pain: any; today: string; calendar: Record<string, number> }) {
+  const h = useHistory(today, pain.first_day, 30)
   if (!pain.latest) return null
+  const data = h.days.map((k) => ({ day: k, label: shortLabel(k), avg: pain.all?.[k] ?? null, seizure: !!calendar[k] }))
+  const logged = data.filter((d) => d.avg != null).length, seizures = h.days.reduce((a, k) => a + (calendar[k] || 0), 0)
+  const avg = avgOf(data.map((d) => d.avg))
   return (
-    <Card title="Pain" right={<span className="text-[13px]" style={{ color: C.muted }}>last 30 days</span>}>
+    <Card title="Pain">
+      <HistoryNav h={h} />
       <div className="mb-2 flex items-baseline gap-4">
-        <div><span className="text-2xl font-bold" style={{ color: C.ink }}>{pain.latest.value}</span><span style={{ color: C.muted }}>/10</span><Muted>latest · {pain.latest.day}</Muted></div>
-        {pain.avg30 != null && <div><span className="text-2xl font-bold" style={{ color: C.ink }}>{pain.avg30}</span><span style={{ color: C.muted }}>/10</span><Muted>30-day average</Muted></div>}
+        {h.recent ? <>
+          <div><span className="text-2xl font-bold" style={{ color: C.ink }}>{pain.latest.value}</span><span style={{ color: C.muted }}>/10</span><Muted>latest · {pain.latest.day}</Muted></div>
+          {pain.avg30 != null && <div><span className="text-2xl font-bold" style={{ color: C.ink }}>{pain.avg30}</span><span style={{ color: C.muted }}>/10</span><Muted>30-day average</Muted></div>}
+        </> : <>
+          <div><span className="text-2xl font-bold" style={{ color: C.ink }}>{avg != null ? Math.round(avg * 10) / 10 : '—'}</span>{avg != null && <span style={{ color: C.muted }}>/10</span>}<Muted>average that month</Muted></div>
+          <div><span className="text-2xl font-bold" style={{ color: C.ink }}>{logged}</span><Muted>days logged · {seizures} seizure{seizures === 1 ? '' : 's'}</Muted></div>
+        </>}
       </div>
       <div className="h-32 -ml-3">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={pain.daily30} margin={{ top: 6, right: 6, bottom: 0, left: 0 }}>
+          <LineChart data={data} margin={{ top: 6, right: 6, bottom: 0, left: 0 }}>
             <CartesianGrid vertical={false} stroke={C.line} />
             <XAxis dataKey="label" tick={{ fontSize: 11, fill: C.muted }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={30} />
             <YAxis domain={[0, 10]} ticks={[0, 5, 10]} width={28} tick={{ fontSize: 11, fill: C.muted }} tickLine={false} axisLine={false} />
@@ -143,7 +188,7 @@ function Pain({ pain }: { pain: any }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
-      <Muted className="mt-1">Dark dots mark days with a seizure.</Muted>
+      <Muted className="mt-1">{logged === 0 ? 'No pain logged in this period.' : 'Dark dots mark days with a seizure.'}</Muted>
     </Card>
   )
 }
@@ -222,36 +267,45 @@ function Duration({ s }: { s: Summary }) {
   )
 }
 
-function Body({ w }: { w: any }) {
+function Body({ w, today, calendar }: { w: any; today: string; calendar: Record<string, number> }) {
   const [tab, setTab] = useState<'sleep' | 'heart' | 'activity'>('sleep')
+  const h = useHistory(today, w?.first_day ?? null, 60)
   if (!w?.has_data) return null
+  const A = w.all || { sleep: {}, rest: {}, dist: {} }
+  const sleepDaily = h.days.map((k) => ({ day: k, label: shortLabel(k), hours: A.sleep[k] ?? null, before_seizure: !!calendar[k] }))
+  const heartDaily = h.days.map((k) => ({ day: k, label: shortLabel(k), bpm: A.rest[k] ?? null, seizure: !!calendar[k] }))
+  const actDaily = h.days.map((k) => ({ day: k, label: shortLabel(k), miles: A.dist[k] ?? null, seizure: !!calendar[k] }))
+  const period = h.recent ? 'last 30' : h.label
+  const sAvg = h.recent ? w.sleep.avg30 : (() => { const a = avgOf(sleepDaily.map((d) => d.hours)); return a != null ? `${Math.floor(a)}h ${String(Math.round((a % 1) * 60)).padStart(2, '0')}m` : null })()
+  const hAvg = h.recent ? w.heart.avg30 : (() => { const a = avgOf(heartDaily.map((d) => d.bpm)); return a != null ? Math.round(a) : null })()
+  const dAvg = h.recent ? w.activity.avg30 : (() => { const a = avgOf(actDaily.map((d) => d.miles)); return a != null ? Math.round(a * 10) / 10 : null })()
   const hm = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`
   const chance = (c: any) => c && c.p < 0.05
   const tabs = [['sleep', 'Sleep'], ['heart', 'Resting HR'], ['activity', 'Activity']] as const
   let chart: React.ReactNode = null, headline = '', sub = '', note = ''
   if (tab === 'sleep') {
     const c = w.sleep.compare
-    headline = w.sleep.avg30 ?? '—'; sub = 'average sleep, last 30 nights'
+    headline = sAvg ?? '—'; sub = h.recent ? 'average sleep, last 30 nights' : `average sleep, ${period}`
     note = !c ? 'Not enough nights logged yet to compare.' : chance(c)
       ? `Nights before a seizure: ${c.seizure_label} vs ${c.other_label} on other nights. Unlikely to be chance (${c.n_seizure} vs ${c.n_other} nights).`
       : `Nights before a seizure: ${c.seizure_label} vs ${c.other_label}. No clear difference.`
     chart = (
-      <BarChart data={w.sleep.daily} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+      <BarChart data={sleepDaily} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
         <CartesianGrid vertical={false} stroke={C.line} />
         <XAxis dataKey="label" tick={{ fontSize: 11, fill: C.muted }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={30} />
         <YAxis width={28} tick={{ fontSize: 11, fill: C.muted }} tickLine={false} axisLine={false} domain={[0, (max: number) => Math.max(10, Math.ceil(max))]} allowDecimals={false} tickFormatter={(v) => `${v}h`} />
         <Tooltip formatter={(v: any) => [v != null ? hm(v) : '—', 'sleep']} labelFormatter={(l) => `Night before ${l}`} />
         <ReferenceLine y={7} stroke={C.line} strokeDasharray="4 3" />
-        <Bar dataKey="hours" radius={[3, 3, 0, 0]}>{w.sleep.daily.map((d: any) => <Cell key={d.day} fill={d.before_seizure ? C.rose : C.sageLight} />)}</Bar>
+        <Bar dataKey="hours" radius={[3, 3, 0, 0]}>{sleepDaily.map((d: any) => <Cell key={d.day} fill={d.before_seizure ? C.rose : C.sageLight} />)}</Bar>
       </BarChart>)
   } else if (tab === 'heart') {
     const c = w.heart.compare, cb = w.heart.compare_day_before
-    headline = w.heart.avg30 != null ? `${w.heart.avg30} bpm` : '—'; sub = 'resting heart rate, last 30 days'
+    headline = hAvg != null ? `${hAvg} bpm` : '—'; sub = h.recent ? 'resting heart rate, last 30 days' : `resting heart rate, ${period}`
     note = !c ? 'Not enough days logged yet to compare.' : (chance(c) || chance(cb))
       ? `Seizure days: ${Math.round(c.seizure)} vs ${Math.round(c.other)} bpm on other days. Unlikely to be chance.`
       : `Seizure days: ${Math.round(c.seizure)} vs ${Math.round(c.other)} bpm on other days. No clear link so far.`
     chart = (
-      <LineChart data={w.heart.daily} margin={{ top: 6, right: 6, bottom: 0, left: 0 }}>
+      <LineChart data={heartDaily} margin={{ top: 6, right: 6, bottom: 0, left: 0 }}>
         <CartesianGrid vertical={false} stroke={C.line} />
         <XAxis dataKey="label" tick={{ fontSize: 11, fill: C.muted }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={30} />
         <YAxis width={28} tick={{ fontSize: 11, fill: C.muted }} tickLine={false} axisLine={false} domain={['dataMin - 4', 'dataMax + 4']} allowDecimals={false} />
@@ -261,18 +315,18 @@ function Body({ w }: { w: any }) {
       </LineChart>)
   } else {
     const c = w.activity.compare, cb = w.activity.compare_day_before
-    headline = w.activity.avg30 != null ? `${w.activity.avg30} mi` : '—'; sub = 'walking per day, last 30 days'
+    headline = dAvg != null ? `${dAvg} mi` : '—'; sub = h.recent ? 'walking per day, last 30 days' : `walking per day, ${period}`
     note = !c ? 'Not enough days logged yet to compare.' : chance(c) && !chance(cb)
       ? `Seizure days: ${c.seizure.toFixed(1)} vs ${c.other.toFixed(1)} mi, but no difference the day before, so it's likely an effect (resting), not a warning sign.`
       : chance(cb) ? `The day before a seizure: ${cb.seizure.toFixed(1)} vs ${cb.other.toFixed(1)} mi. Unlikely to be chance.`
       : `Seizure days: ${c.seizure.toFixed(1)} vs ${c.other.toFixed(1)} mi. No clear link.`
     chart = (
-      <BarChart data={w.activity.daily} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+      <BarChart data={actDaily} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
         <CartesianGrid vertical={false} stroke={C.line} />
         <XAxis dataKey="label" tick={{ fontSize: 11, fill: C.muted }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={30} />
         <YAxis width={28} tick={{ fontSize: 11, fill: C.muted }} tickLine={false} axisLine={false} allowDecimals={false} />
         <Tooltip formatter={(v: any) => [v != null ? `${v} mi` : '—', 'walking']} />
-        <Bar dataKey="miles" radius={[3, 3, 0, 0]}>{w.activity.daily.map((d: any) => <Cell key={d.day} fill={d.seizure ? C.rose : C.sageLight} />)}</Bar>
+        <Bar dataKey="miles" radius={[3, 3, 0, 0]}>{actDaily.map((d: any) => <Cell key={d.day} fill={d.seizure ? C.rose : C.sageLight} />)}</Bar>
       </BarChart>)
   }
   return (
@@ -283,10 +337,11 @@ function Body({ w }: { w: any }) {
             style={tab === k ? { background: C.card, color: C.ink, boxShadow: '0 1px 2px rgba(0,0,0,.08)' } : { color: C.muted }}>{l}</button>
         ))}
       </div>}>
+      <HistoryNav h={h} />
       <div className="mb-2"><span className="text-2xl font-bold" style={{ color: C.ink }}>{headline}</span><Muted>{sub}</Muted></div>
       <div className="h-36 -ml-3"><ResponsiveContainer width="100%" height="100%">{chart as any}</ResponsiveContainer></div>
       <Muted className="mt-2">{note}</Muted>
-      <Muted className="mt-1">{tab === 'sleep' ? 'Pink bars: nights before a seizure. Dashed line: 7 hours.' : 'Pink: days with a seizure.'} From her Apple Watch, last 60 days.</Muted>
+      <Muted className="mt-1">{tab === 'sleep' ? 'Pink bars: nights before a seizure. Dashed line: 7 hours.' : 'Pink: days with a seizure.'} From her Apple Watch.</Muted>
     </Card>
   )
 }
@@ -417,8 +472,8 @@ export default function Dashboard() {
             <div className="lg:col-span-2"><Trend s={s} /></div>
             <Calendar s={s} />
             <Duration s={s} />
-            <Body w={s.watch} />
-            <Pain pain={s.pain} />
+            <Body w={s.watch} today={s.today} calendar={s.calendar} />
+            <Pain pain={s.pain} today={s.today} calendar={s.calendar} />
             <Findings items={s.findings} />
             <div className="lg:col-span-2"><Log records={s.records} /></div>
             <div className="lg:col-span-2"><Details s={s} /></div>
